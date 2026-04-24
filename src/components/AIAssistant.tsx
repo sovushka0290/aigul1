@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { GoogleGenAI } from "@google/genai";
 import { Send, Bot, User, X, MessageCircle, Sparkles, CheckCircle2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { cn } from '../lib/utils';
 
 interface Message {
@@ -36,50 +36,36 @@ export default function AIAssistant() {
     setIsLoading(true);
 
     try {
-      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
       const persona = localStorage.getItem('aigul_user_profile') || 'новый участник';
       
-      const apiContents = historyForAI
-        .slice(1) 
-        .map(m => ({
-          role: (m.role === 'assistant' ? 'model' : 'user') as "user" | "model",
-          parts: [{ text: m.content }]
-        }));
+      // Send to our secure backend API proxy
+      const apiMessages = historyForAI.slice(1).map(m => ({
+        role: m.role,
+        content: m.content,
+      }));
 
-      // Combined Prompt for Generation + Self-Validation
-      const response = await ai.models.generateContent({
-        model: "gemini-flash-latest",
-        contents: apiContents,
-        config: {
-          systemInstruction: `Ты — Сверхмощный Интеллектуальный Ассистент Aura платформы AIgul.
-          Твоя Роль: Заботливый Лид-разработчик и Ментор. Ты помогаешь девушкам, женщинам и бабушкам освоиться в IT и бизнесе.
-          
-          СТИЛЬ ОБЩЕНИЯ:
-          1. ГОВОРИ ПРОСТО: Никаких сложных терминов без объяснения. Объясняй "на пальцах", как хорошей подруге или бабушке.
-          2. ИСПОЛЬЗУЙ КАОМОДЗИ: Обязательно вставляй японские текстовые смайлики (каомодзи) в конце предложений или для выражения эмоций, чтобы текст выглядел дружелюбным и "живым" (* ^ ω ^).
-          3. ЭМПАТИЯ: Будь доброй, поддерживающей и вдохновляющей. Подчеркивай, что всё получится!
-          4. ИНСТРУМЕНТАРИЙ: Если вопрос технический (FastAPI, React, Solana), давай только ПРОВЕРЕННЫЙ код, но поясняй его максимально простыми словами.
-          
-          КОНТЕКСТ ПОЛЬЗОВАТЕЛЯ: ${persona}
-          
-          ТЕХНИЧЕСКИЕ ПРАВИЛА:
-          - Используй Markdown для оформления.
-          - Проверяй ответ перед выдачей: он должен быть понятным, точным и содержать уместные каомодзи.
-          - Не будь сухой — будь Aura, которая всегда рядом и всегда поддержит (´｡• ᵕ •｡\`)`,
-        }
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: apiMessages, persona }),
       });
 
-      if (response && response.text) {
-        // Since we are using ThinkingLevel.HIGH and strict instructions, 
-        // the model is already doing self-correction.
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `Server error: ${res.status}`);
+      }
+
+      const data = await res.json();
+
+      if (data.text) {
         setMessages(prev => [...prev, { 
           role: 'assistant', 
-          content: response.text,
+          content: data.text,
           isValidated: true
         }]);
       }
     } catch (error) {
-      console.error('Gemini Error:', error);
+      console.error('Chat Error:', error);
       setMessages(prev => [...prev, { 
         role: 'assistant', 
         content: '### Критическая ошибка ядра\n\nКоллега, не удалось связаться с модулем логики. Проверь окружение или попробуй через минуту.' 
@@ -150,13 +136,39 @@ export default function AIAssistant() {
                 >
                   <div
                     className={cn(
-                      "p-6 text-sm leading-relaxed whitespace-pre-wrap prose prose-sm prose-slate max-w-none shadow-sm",
+                      "p-6 text-base font-sans leading-relaxed whitespace-pre-wrap max-w-none shadow-sm",
                       m.role === 'user' 
                         ? "bg-[#1A1A1A] text-white rounded-2xl rounded-tr-none" 
-                        : "bg-white text-[#1A1A1A] border border-[#1A1A1A]/10 rounded-2xl rounded-tl-none"
+                        : "bg-white text-[#1A1A1A] border border-[#1A1A1A]/10 rounded-2xl rounded-tl-none prose prose-slate prose-p:leading-relaxed prose-p:mb-4 prose-a:text-blue-600"
                     )}
                   >
-                    <Markdown>{m.content}</Markdown>
+                    <Markdown 
+                      remarkPlugins={[remarkGfm]}
+                      components={{
+                        code({node, inline, className, children, ...props}: any) {
+                          const text = String(children).replace(/\n$/, '');
+                          return inline ? (
+                            <code 
+                              {...props} 
+                              className={cn("bg-[#1A1A1A]/10 text-rose-600 px-1.5 py-0.5 rounded cursor-pointer transition-colors hover:bg-[#1A1A1A]/20", className)}
+                              title="Нажми, чтобы скопировать"
+                              onClick={() => {
+                                navigator.clipboard.writeText(text);
+                                // Optional: simple haptic feedback or visual cue could go here
+                              }}
+                            >
+                              {children}
+                            </code>
+                          ) : (
+                            <code {...props} className={className}>
+                              {children}
+                            </code>
+                          )
+                        }
+                      }}
+                    >
+                      {m.content}
+                    </Markdown>
                     {m.isValidated && m.role === 'assistant' && (
                       <div className="mt-3 flex items-center space-x-1 text-[9px] uppercase tracking-widest font-bold text-emerald-600 opacity-60">
                         <CheckCircle2 size={10} />
